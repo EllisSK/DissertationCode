@@ -57,6 +57,10 @@ DEPTH_AXIS_TITLE = "Mean Upstream Depth (mm)"
 
 AXIS_TITLE_STANDOFF = 30
 PAPER_MARGIN = {"l": 180, "b": 130}
+MARKER_LINE_WIDTH = 4
+
+FIGURE_WIDTH_IN = 2 * 15.92 * 0.393701 / 1.6
+PANEL_HEIGHT_IN = 9.84 * 0.393701 / 1.6
 
 
 def _axis_title(text: str) -> dict:
@@ -72,7 +76,11 @@ def _measured_trace(model_df: pd.DataFrame, setup: str, **overrides) -> go.Scatt
         "y": data["Mean Upstream Depth (mm)"],
         "mode": "markers",
         "name": "Measured",
-        "marker": {"symbol": "x", "color": LINE_COLOUR},
+        "marker": {
+            "symbol": "x-thin",
+            "color": LINE_COLOUR,
+            "line": {"color": LINE_COLOUR, "width": MARKER_LINE_WIDTH},
+        },
     }
     trace.update(overrides)
     return go.Scatter(**trace)
@@ -327,7 +335,11 @@ def figure_6_friction_regression():
     )
     fig.update_traces(
         selector={"name": "Variables Derived from Measurements"},
-        marker={"color": LINE_COLOUR},
+        marker={
+            "symbol": "x-thin",
+            "color": LINE_COLOUR,
+            "line": {"color": LINE_COLOUR, "width": MARKER_LINE_WIDTH},
+        },
     )
 
     save_figure(fig, "Figure6", PAPER_SUBDIR, formats=PAPER_FORMATS)
@@ -335,6 +347,12 @@ def figure_6_friction_regression():
 
 
 FIGURE_7_CASES = [
+    ("a", "100-100-150", 220.0),
+    ("b", "100-100-150", 300.0),
+    ("c", "100-100-150", 330.0),
+]
+
+FIGURE_8_CASES = [
     ("a", "100-50-0", 170.0),
     ("b", "0-0-0", 300.0),
     ("c", "50-0-0", 350.0),
@@ -368,58 +386,74 @@ def _ensure_numerical_profile(setup: str, flow_ls: float) -> Path:
     return path
 
 
-def figure_7_numerical_profiles(raw_lab_data: pd.DataFrame):
+def _profile_panel(ax, label: str, setup: str, flow: float, raw_lab_data: pd.DataFrame):
+    """Draw one flume panel comparing the solver profile against the measurements."""
+    sim_df = pd.read_csv(_ensure_numerical_profile(setup, flow))
+    x_mm = sim_df["X Position (m)"].values * 1000
+    depth = sim_df["Depth (mm)"].values
+
+    us_profile = np.interp(np.linspace(0, 5000, num=5000), x_mm, depth)
+    ds_profile = np.interp(np.linspace(5000, 12500, num=7500), x_mm, depth)
+
+    point_data = raw_lab_data[
+        (raw_lab_data["Barrier Setup"] == setup)
+        & (raw_lab_data["Set Flow (l/s)"] == flow)
+    ]
+    point_data = point_data.groupby("X Position (mm)", as_index=False)[
+        "Depth (mm)"
+    ].mean()
+
+    create_barrier_depth_diagram(
+        setup,
+        us_profile,
+        ds_profile,
+        point_data,
+        f"({label}) {setup} at {flow:.0f} L s$^{{-1}}$",
+        ax=ax,
+        monochrome=True,
+        line_width=PROFILE_WIDTH,
+    )
+
+    if label != "a":
+        legend = ax.get_legend()
+        if legend is not None:
+            legend.remove()
+
+
+def _save_panel_figure(fig, name: str):
+    PAPER_FIGURE_DIR.mkdir(parents=True, exist_ok=True)
+    for image_format in PAPER_FORMATS:
+        fig.savefig(PAPER_FIGURE_DIR / f"{name}.{image_format}")
+    plt.close(fig)
+
+
+def figure_7_best_agreement_profiles(raw_lab_data: pd.DataFrame):
+    """The three 100-100-150 cases the solver reproduces most closely, stacked over
+    the full length of the flume."""
+    fig, axes = plt.subplots(3, 1, figsize=(FIGURE_WIDTH_IN, 3 * PANEL_HEIGHT_IN))
+
+    for (label, setup, flow), ax in zip(FIGURE_7_CASES, axes):
+        _profile_panel(ax, label, setup, flow, raw_lab_data)
+
+    fig.tight_layout()
+    _save_panel_figure(fig, "Figure7")
+    return fig
+
+
+def figure_8_numerical_profiles(raw_lab_data: pd.DataFrame):
     """Four-panel comparison of numerical depth profiles against measurements.
 
     Expects the unfiltered measurement dataset: case (d) appears in the
     submerged-configuration list, and filtering it out would drop its measured
     points, including the supercritical jet measurement discussed in the paper.
     """
-    fig, axes = plt.subplots(
-        2, 2, figsize=(2 * 15.92 * 0.393701 / 1.6, 2 * 9.84 * 0.393701 / 1.6)
-    )
+    fig, axes = plt.subplots(2, 2, figsize=(FIGURE_WIDTH_IN, 2 * PANEL_HEIGHT_IN))
 
-    for (label, setup, flow), ax in zip(FIGURE_7_CASES, axes.flat):
-        profile_path = _ensure_numerical_profile(setup, flow)
-
-        sim_df = pd.read_csv(profile_path)
-        x_mm = sim_df["X Position (m)"].values * 1000
-        depth = sim_df["Depth (mm)"].values
-
-        us_profile = np.interp(np.linspace(0, 5000, num=5000), x_mm, depth)
-        ds_profile = np.interp(np.linspace(5000, 12500, num=7500), x_mm, depth)
-
-        point_data = raw_lab_data[
-            (raw_lab_data["Barrier Setup"] == setup)
-            & (raw_lab_data["Set Flow (l/s)"] == flow)
-        ]
-        point_data = point_data.groupby("X Position (mm)", as_index=False)[
-            "Depth (mm)"
-        ].mean()
-
-        title = f"({label}) {setup} at {flow:.0f} L s$^{{-1}}$"
-        create_barrier_depth_diagram(
-            setup,
-            us_profile,
-            ds_profile,
-            point_data,
-            title,
-            ax=ax,
-            monochrome=True,
-            line_width=PROFILE_WIDTH,
-        )
-
-        if label != "a":
-            legend = ax.get_legend()
-            if legend is not None:
-                legend.remove()
+    for (label, setup, flow), ax in zip(FIGURE_8_CASES, axes.flat):
+        _profile_panel(ax, label, setup, flow, raw_lab_data)
 
     fig.tight_layout()
-
-    PAPER_FIGURE_DIR.mkdir(parents=True, exist_ok=True)
-    for image_format in PAPER_FORMATS:
-        fig.savefig(PAPER_FIGURE_DIR / f"Figure7.{image_format}")
-    plt.close(fig)
+    _save_panel_figure(fig, "Figure8")
     return fig
 
 
@@ -432,4 +466,5 @@ def generate_paper_figures():
     figure_3_advanced_model(lab_data)
     figure_5_representation_comparison(lab_data)
     figure_6_friction_regression()
-    figure_7_numerical_profiles(raw_lab_data)
+    figure_7_best_agreement_profiles(raw_lab_data)
+    figure_8_numerical_profiles(raw_lab_data)
